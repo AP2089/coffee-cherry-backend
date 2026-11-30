@@ -6,6 +6,7 @@ import { resolveCorsOrigin } from './config/cors'
 import { ensureUploadsDir, uploadsDir } from './config/uploads'
 import routes from './routes'
 import { errorHandler, notFoundHandler } from './middleware/errorHandler'
+import { robotsHandler, robotsTxt } from './middleware/robots'
 
 export function createApp(): express.Application {
   const app = express()
@@ -21,6 +22,9 @@ export function createApp(): express.Application {
   )
   app.use(express.json())
   app.use(morgan(env.nodeEnv === 'production' ? 'combined' : 'dev'))
+  app.use(robotsHandler)
+
+  app.get('/robots.txt', robotsTxt)
 
   app.get('/', (_req, res) => {
     res.json({ name: 'coffee cherry api', version: '1.0.0' })
