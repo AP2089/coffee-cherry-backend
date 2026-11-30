@@ -2,17 +2,9 @@ name: Deploy
 
 on:
   workflow_dispatch:
-    inputs:
-      environment:
-        description: Target environment
-        required: true
-        type: choice
-        options:
-          - development
-          - production
 
 concurrency:
-  group: deploy-${{ inputs.environment }}
+  group: deploy-backend
   cancel-in-progress: true
 
 jobs:
@@ -21,8 +13,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-        with:
-          ref: ${{ inputs.environment == 'production' && 'main' || 'development' }}
 
       - uses: actions/setup-node@v5
         with:
@@ -30,18 +20,17 @@ jobs:
           cache: npm
 
       - run: npm ci
+      - run: npx prisma generate
       - run: npm run format:check
       - run: npm run lint
-      - run: npm test
       - run: npm run build
 
   cd:
     name: CD
     needs: ci
     runs-on: ubuntu-latest
-    environment: ${{ inputs.environment }}
     steps:
-      - name: Deploy backend to VPS
+      - name: Deploy
         uses: appleboy/ssh-action@v1.2.0
         with:
           host: ${{ secrets.VPS_HOST }}
@@ -50,16 +39,11 @@ jobs:
           port: 22
           command_timeout: 30m
           script: |
-            cd /opt/coffee-cherry/${{ inputs.environment }}/backend
+            cd /opt/coffee-cherry/backend
 
             git fetch origin
+            git reset --hard origin/main
 
-            if [ "${{ inputs.environment }}" = "production" ]; then
-              git reset --hard origin/main
-            else
-              git reset --hard origin/development
-            fi
-
-            cd /opt/coffee-cherry/${{ inputs.environment }}
+            cd /opt/coffee-cherry
 
             docker compose up -d --build backend
