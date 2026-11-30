@@ -1,6 +1,5 @@
-import { connectDatabase } from '../config/database'
-import { Coffee } from '../models/Coffee'
-import { User, hashPassword } from '../models/User'
+import { connectDatabase, prisma } from '../config/prisma'
+import { hashPassword } from '../utils/password'
 import { coffeesSeed } from './data'
 import { coffeeTranslationsSeed } from './translations'
 import { usersSeed } from './users'
@@ -14,16 +13,19 @@ async function seed(): Promise<void> {
     const translation = coffeeTranslationsSeed.find((item) => item.slug === coffee.slug)
     const enFields = translation ? (({ slug: _, ...rest }) => rest)(translation) : undefined
 
-    await Coffee.findOneAndUpdate(
-      { slug: coffee.slug },
-      {
-        $set: {
-          ...coffee,
-          translations: translation ? { en: enFields } : undefined,
-        },
+    const translations = translation ? ({ en: enFields } as object) : undefined
+
+    await prisma.coffee.upsert({
+      where: { slug: coffee.slug },
+      create: {
+        ...coffee,
+        translations,
       },
-      { upsert: true, new: true, setDefaultsOnInsert: true },
-    )
+      update: {
+        ...coffee,
+        translations,
+      },
+    })
     upserted += 1
     console.log(`[seed] upserted coffee: ${coffee.slug}`)
   }
@@ -33,25 +35,29 @@ async function seed(): Promise<void> {
   let usersUpserted = 0
 
   for (const user of usersSeed) {
-    await User.findOneAndUpdate(
-      { username: user.username },
-      {
-        $set: {
-          passwordHash: hashPassword(user.password),
-          role: user.role,
-        },
+    await prisma.user.upsert({
+      where: { username: user.username },
+      create: {
+        username: user.username,
+        passwordHash: hashPassword(user.password),
+        role: user.role,
       },
-      { upsert: true, new: true, setDefaultsOnInsert: true },
-    )
+      update: {
+        passwordHash: hashPassword(user.password),
+        role: user.role,
+      },
+    })
     usersUpserted += 1
     console.log(`[seed] upserted user: ${user.username} (${user.role})`)
   }
 
   console.log(`[seed] done — ${usersUpserted} users`)
+  await prisma.$disconnect()
   process.exit(0)
 }
 
-seed().catch((error) => {
+seed().catch(async (error) => {
   console.error('[seed] failed', error)
+  await prisma.$disconnect()
   process.exit(1)
 })

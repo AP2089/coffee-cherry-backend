@@ -1,5 +1,5 @@
 import type { NextFunction, Request, Response } from 'express'
-import { isDatabaseConnected } from '../config/database'
+import { isDatabaseConnected } from '../config/prisma'
 import * as coffeeService from '../services/coffee.service'
 import * as orderService from '../services/order.service'
 import * as contactService from '../services/contact.service'
@@ -45,12 +45,12 @@ function parseOrderStatus(value: unknown): OrderStatus | undefined {
 }
 
 export async function health(_req: Request, res: Response): Promise<void> {
-  const dbOk = isDatabaseConnected()
+  const dbOk = await isDatabaseConnected()
 
   if (!dbOk) {
     res.status(503).json({
       status: 'error',
-      mongodb: 'disconnected',
+      database: 'disconnected',
     })
     return
   }
@@ -93,21 +93,21 @@ export async function getCoffeeBySlug(
   }
 }
 
-export async function updateCoffee(req: Request, res: Response, next: NextFunction): Promise<void> {
-  try {
-    const payload = req.body as UpdateCoffeePayload
-    const coffee = await coffeeService.updateCoffee(req.params.slug, payload)
-    res.json({ success: true, data: coffee })
-  } catch (error) {
-    next(error)
-  }
-}
-
 export async function createCoffee(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
     const payload = req.body as CreateCoffeePayload
     const coffee = await coffeeService.createCoffee(payload)
     res.status(201).json({ success: true, data: coffee })
+  } catch (error) {
+    next(error)
+  }
+}
+
+export async function updateCoffee(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const payload = req.body as UpdateCoffeePayload
+    const coffee = await coffeeService.updateCoffee(req.params.slug, payload)
+    res.json({ success: true, data: coffee })
   } catch (error) {
     next(error)
   }
@@ -168,11 +168,38 @@ export async function getOrderById(req: Request, res: Response, next: NextFuncti
   }
 }
 
+export async function listOrders(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const orders = await orderService.listOrders({
+      limit: parseQueryNumber(req.query.limit),
+      offset: parseQueryNumber(req.query.offset),
+      status: parseOrderStatus(req.query.status),
+    })
+    res.json({ success: true, data: orders })
+  } catch (error) {
+    next(error)
+  }
+}
+
 export async function updateOrder(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
     const payload = req.body as UpdateOrderPayload
     const order = await orderService.updateOrder(req.params.id, payload)
     res.json({ success: true, data: order })
+  } catch (error) {
+    next(error)
+  }
+}
+
+export async function createContactMessage(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    const payload = req.body as CreateContactMessagePayload
+    const contactMessage = await contactService.createContactMessage(payload)
+    res.status(201).json({ success: true, data: contactMessage })
   } catch (error) {
     next(error)
   }
@@ -230,33 +257,6 @@ export async function deleteContactMessage(
   try {
     await contactService.deleteContactMessage(req.params.id)
     res.json({ success: true })
-  } catch (error) {
-    next(error)
-  }
-}
-
-export async function listOrders(req: Request, res: Response, next: NextFunction): Promise<void> {
-  try {
-    const orders = await orderService.listOrders({
-      limit: parseQueryNumber(req.query.limit),
-      offset: parseQueryNumber(req.query.offset),
-      status: parseOrderStatus(req.query.status),
-    })
-    res.json({ success: true, data: orders })
-  } catch (error) {
-    next(error)
-  }
-}
-
-export async function createContactMessage(
-  req: Request,
-  res: Response,
-  next: NextFunction,
-): Promise<void> {
-  try {
-    const payload = req.body as CreateContactMessagePayload
-    const contactMessage = await contactService.createContactMessage(payload)
-    res.status(201).json({ success: true, data: contactMessage })
   } catch (error) {
     next(error)
   }

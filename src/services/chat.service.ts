@@ -1,5 +1,5 @@
-import { Conversation } from '../models/Conversation'
-import { ChatMessage } from '../models/ChatMessage'
+import type { ChatMessage, ChatSender as PrismaChatSender, Conversation } from '@prisma/client'
+import { prisma } from '../config/prisma'
 import type {
   ChatGuestProfile,
   ChatMessageDTO,
@@ -17,34 +17,6 @@ function clampPageSize(limit?: number): number {
   return Math.min(Math.max(value, 1), PAGE_SIZE_MAX)
 }
 
-async function mapConversationItem(conversation: {
-  sessionId: string
-  guestName?: string
-  guestEmail?: string
-  status: 'open' | 'closed'
-  updatedAt?: Date
-}): Promise<ConversationListItem> {
-  const lastMessage = await ChatMessage.findOne({ sessionId: conversation.sessionId })
-    .sort({ createdAt: -1 })
-    .lean()
-    .exec()
-
-  return {
-    sessionId: conversation.sessionId,
-    guestName: conversation.guestName ?? '',
-    guestEmail: conversation.guestEmail ?? '',
-    status: conversation.status,
-    updatedAt: conversation.updatedAt?.toISOString() ?? new Date().toISOString(),
-    lastMessage: lastMessage
-      ? {
-          text: lastMessage.text,
-          sender: lastMessage.sender,
-          createdAt: lastMessage.createdAt?.toISOString() ?? new Date().toISOString(),
-        }
-      : undefined,
-  }
-}
-
 const WELCOME_MESSAGES = {
   ru: 'Здравствуйте! Напишите ваш вопрос — мы ответим в ближайшее время.',
   en: 'Hello! Send your question — we will reply shortly.',
@@ -52,19 +24,13 @@ const WELCOME_MESSAGES = {
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
-function toMessageDTO(doc: {
-  _id: { toString(): string }
-  sessionId: string
-  sender: ChatSender
-  text: string
-  createdAt?: Date
-}): ChatMessageDTO {
+function toMessageDTO(doc: ChatMessage): ChatMessageDTO {
   return {
-    id: doc._id.toString(),
+    id: doc.id,
     sessionId: doc.sessionId,
-    sender: doc.sender,
+    sender: doc.sender as ChatSender,
     text: doc.text,
-    createdAt: doc.createdAt?.toISOString() ?? new Date().toISOString(),
+    createdAt: doc.createdAt.toISOString(),
   }
 }
 
@@ -89,18 +55,35 @@ export function validateGuestProfile(profile: Partial<ChatGuestProfile>): ChatGu
   return normalized
 }
 
-async function loadMessages(sessionId: string): Promise<ChatMessageDTO[]> {
-  const messages = await ChatMessage.find({ sessionId }).sort({ createdAt: 1 }).lean().exec()
+async function mapConversationItem(conversation: Conversation): Promise<ConversationListItem> {
+  const lastMessage = await prisma.chatMessage.findFirst({
+    where: { sessionId: conversation.sessionId },
+    orderBy: { createdAt: 'desc' },
+  })
 
-  return messages.map((message) =>
-    toMessageDTO({
-      _id: { toString: () => String(message._id) },
-      sessionId: message.sessionId,
-      sender: message.sender,
-      text: message.text,
-      createdAt: message.createdAt,
-    }),
-  )
+  return {
+    sessionId: conversation.sessionId,
+    guestName: conversation.guestName ?? '',
+    guestEmail: conversation.guestEmail ?? '',
+    status: conversation.status,
+    updatedAt: conversation.updatedAt.toISOString(),
+    lastMessage: lastMessage
+      ? {
+          text: lastMessage.text,
+          sender: lastMessage.sender as ChatSender,
+          createdAt: lastMessage.createdAt.toISOString(),
+        }
+      : undefined,
+  }
+}
+
+async function loadMessages(sessionId: string): Promise<ChatMessageDTO[]> {
+  const messages = await prisma.chatMessage.findMany({
+    where: { sessionId },
+    orderBy: { createdAt: 'asc' },
+  })
+
+  return messages.map((message) => toMessageDTO(message))
 }
 
 export async function ensureConversation(
@@ -108,23 +91,27 @@ export async function ensureConversation(
   profile?: Partial<ChatGuestProfile>,
   locale: 'ru' | 'en' = 'ru',
 ): Promise<{ messages: ChatMessageDTO[]; isNew: boolean; guestName: string; guestEmail: string }> {
-  let conversation = await Conversation.findOne({ sessionId }).exec()
+  let conversation = await prisma.conversation.findUnique({ where: { sessionId } })
   const isNew = !conversation
 
   if (!conversation) {
     const guest = validateGuestProfile(profile ?? {})
 
-    conversation = await Conversation.create({
-      sessionId,
-      guestName: guest.guestName,
-      guestEmail: guest.guestEmail,
-      status: 'open',
+    conversation = await prisma.conversation.create({
+      data: {
+        sessionId,
+        guestName: guest.guestName,
+        guestEmail: guest.guestEmail,
+        status: 'open',
+      },
     })
 
-    const welcome = await ChatMessage.create({
-      sessionId,
-      sender: 'agent',
-      text: WELCOME_MESSAGES[locale],
+    const welcome = await prisma.chatMessage.create({
+      data: {
+        sessionId,
+        sender: 'agent',
+        text: WELCOME_MESSAGES[locale],
+      },
     })
 
     return {
@@ -140,16 +127,21 @@ export async function ensureConversation(
     guestEmail: profile?.guestEmail || conversation.guestEmail,
   })
 
+  const updates: { guestName?: string; guestEmail?: string } = {}
+
   if (guest.guestName && guest.guestName !== conversation.guestName) {
-    conversation.guestName = guest.guestName
+    updates.guestName = guest.guestName
   }
 
   if (guest.guestEmail && guest.guestEmail !== conversation.guestEmail) {
-    conversation.guestEmail = guest.guestEmail
+    updates.guestEmail = guest.guestEmail
   }
 
-  if (conversation.isModified()) {
-    await conversation.save()
+  if (Object.keys(updates).length) {
+    conversation = await prisma.conversation.update({
+      where: { sessionId },
+      data: updates,
+    })
   }
 
   return {
@@ -160,50 +152,38 @@ export async function ensureConversation(
   }
 }
 
-export async function getMessages(sessionId: string): Promise<ChatMessageDTO[]> {
-  return loadMessages(sessionId)
-}
-
 export async function getMessagesPage(
   sessionId: string,
   options: { limit?: number; before?: string } = {},
 ): Promise<MessagesPageResult> {
   const limit = clampPageSize(options.limit)
-  const filter: Record<string, unknown> = { sessionId }
+  const where: { sessionId: string; createdAt?: { lt: Date } } = { sessionId }
 
   if (options.before) {
-    const anchor = await ChatMessage.findById(options.before).lean().exec()
+    const anchor = await prisma.chatMessage.findUnique({ where: { id: options.before } })
     if (!anchor?.createdAt) {
       return { hasMore: false, messages: [] }
     }
-    filter.createdAt = { $lt: anchor.createdAt }
+    where.createdAt = { lt: anchor.createdAt }
   }
 
-  const batch = await ChatMessage.find(filter)
-    .sort({ createdAt: -1 })
-    .limit(limit + 1)
-    .lean()
-    .exec()
+  const batch = await prisma.chatMessage.findMany({
+    where,
+    orderBy: { createdAt: 'desc' },
+    take: limit + 1,
+  })
 
   const hasMore = batch.length > limit
   const slice = hasMore ? batch.slice(0, limit) : batch
 
   return {
     hasMore,
-    messages: slice.reverse().map((message) =>
-      toMessageDTO({
-        _id: { toString: () => String(message._id) },
-        sessionId: message.sessionId,
-        sender: message.sender,
-        text: message.text,
-        createdAt: message.createdAt,
-      }),
-    ),
+    messages: slice.reverse().map((message) => toMessageDTO(message)),
   }
 }
 
 export async function getConversationMeta(sessionId: string) {
-  const conversation = await Conversation.findOne({ sessionId }).lean().exec()
+  const conversation = await prisma.conversation.findUnique({ where: { sessionId } })
 
   if (!conversation) return null
 
@@ -222,8 +202,12 @@ export async function listConversations(
   const offset = Math.max(options.offset ?? 0, 0)
 
   const [total, conversations] = await Promise.all([
-    Conversation.countDocuments().exec(),
-    Conversation.find().sort({ updatedAt: -1 }).skip(offset).limit(limit).lean().exec(),
+    prisma.conversation.count(),
+    prisma.conversation.findMany({
+      orderBy: { updatedAt: 'desc' },
+      skip: offset,
+      take: limit,
+    }),
   ])
 
   const items = await Promise.all(
@@ -238,12 +222,14 @@ export async function listConversations(
 }
 
 export async function deleteConversation(sessionId: string): Promise<boolean> {
-  const conversation = await Conversation.findOne({ sessionId }).exec()
+  const conversation = await prisma.conversation.findUnique({ where: { sessionId } })
 
   if (!conversation) return false
 
-  await ChatMessage.deleteMany({ sessionId }).exec()
-  await Conversation.deleteOne({ sessionId }).exec()
+  await prisma.$transaction([
+    prisma.chatMessage.deleteMany({ where: { sessionId } }),
+    prisma.conversation.delete({ where: { sessionId } }),
+  ])
 
   return true
 }
@@ -259,16 +245,18 @@ export async function createMessage(
     throw new Error('Message text is required')
   }
 
-  const message = await ChatMessage.create({
-    sessionId,
-    sender,
-    text: trimmed,
+  const message = await prisma.chatMessage.create({
+    data: {
+      sessionId,
+      sender: sender as PrismaChatSender,
+      text: trimmed,
+    },
   })
 
-  await Conversation.updateOne(
-    { sessionId },
-    { $set: { status: 'open', updatedAt: new Date() } },
-  ).exec()
+  await prisma.conversation.update({
+    where: { sessionId },
+    data: { status: 'open', updatedAt: new Date() },
+  })
 
   return toMessageDTO(message)
 }

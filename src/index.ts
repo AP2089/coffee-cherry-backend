@@ -1,5 +1,5 @@
 import { createServer } from 'http'
-import { connectDatabase } from './config/database'
+import { connectDatabase } from './config/prisma'
 import { env } from './config/env'
 import { createApp } from './app'
 import { initSupportSocket } from './sockets/support.socket'

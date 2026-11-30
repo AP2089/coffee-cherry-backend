@@ -1,4 +1,5 @@
-import { ContactMessage } from '../models/ContactMessage'
+import type { ContactMessage, ContactStatus as PrismaContactStatus } from '@prisma/client'
+import { prisma } from '../config/prisma'
 import { AppError } from '../middleware/errorHandler'
 import type {
   ContactMessageStatus,
@@ -18,16 +19,15 @@ function clampPageSize(limit?: number): number {
   return Math.min(Math.max(value, 1), PAGE_SIZE_MAX)
 }
 
-function toContactMessageDTO(doc: unknown): ContactMessageDTO {
-  const raw = doc as IContactMessage & { _id: unknown }
+function toContactMessageDTO(doc: ContactMessage): ContactMessageDTO {
   return {
-    _id: String(raw._id),
-    name: raw.name,
-    email: raw.email,
-    message: raw.message,
-    status: raw.status,
-    createdAt: raw.createdAt,
-    updatedAt: raw.updatedAt,
+    _id: doc.id,
+    name: doc.name,
+    email: doc.email,
+    message: doc.message,
+    status: doc.status as ContactMessageStatus,
+    createdAt: doc.createdAt,
+    updatedAt: doc.updatedAt,
   }
 }
 
@@ -55,14 +55,16 @@ export async function createContactMessage(
     throw new AppError('Message must be at least 10 characters', 400)
   }
 
-  const contactMessage = await ContactMessage.create({
-    name,
-    email,
-    message,
-    status: 'new',
+  const contactMessage = await prisma.contactMessage.create({
+    data: {
+      name,
+      email,
+      message,
+      status: 'new',
+    },
   })
 
-  return toContactMessageDTO(contactMessage.toObject())
+  return toContactMessageDTO(contactMessage)
 }
 
 export async function listContactMessages(options?: {
@@ -72,11 +74,16 @@ export async function listContactMessages(options?: {
 }): Promise<PaginatedList<ContactMessageDTO>> {
   const limit = clampPageSize(options?.limit)
   const offset = Math.max(options?.offset ?? 0, 0)
-  const filter = options?.status ? { status: options.status } : {}
+  const where = options?.status ? { status: options.status as PrismaContactStatus } : {}
 
   const [items, total] = await Promise.all([
-    ContactMessage.find(filter).sort({ createdAt: -1 }).skip(offset).limit(limit).lean().exec(),
-    ContactMessage.countDocuments(filter).exec(),
+    prisma.contactMessage.findMany({
+      where,
+      orderBy: { createdAt: 'desc' },
+      skip: offset,
+      take: limit,
+    }),
+    prisma.contactMessage.count({ where }),
   ])
 
   return {
@@ -87,7 +94,7 @@ export async function listContactMessages(options?: {
 }
 
 export async function getContactMessageById(id: string): Promise<ContactMessageDTO> {
-  const contactMessage = await ContactMessage.findById(id).lean().exec()
+  const contactMessage = await prisma.contactMessage.findUnique({ where: { id } })
 
   if (!contactMessage) {
     throw new AppError('Contact message not found', 404)
@@ -110,25 +117,21 @@ export async function updateContactMessage(
     throw new AppError('No fields to update', 400)
   }
 
-  const contactMessage = await ContactMessage.findByIdAndUpdate(
-    id,
-    { $set: { status: payload.status } },
-    { new: true },
-  )
-    .lean()
-    .exec()
-
-  if (!contactMessage) {
+  try {
+    const contactMessage = await prisma.contactMessage.update({
+      where: { id },
+      data: { status: payload.status as PrismaContactStatus },
+    })
+    return toContactMessageDTO(contactMessage)
+  } catch {
     throw new AppError('Contact message not found', 404)
   }
-
-  return toContactMessageDTO(contactMessage)
 }
 
 export async function deleteContactMessage(id: string): Promise<void> {
-  const result = await ContactMessage.findByIdAndDelete(id).exec()
-
-  if (!result) {
+  try {
+    await prisma.contactMessage.delete({ where: { id } })
+  } catch {
     throw new AppError('Contact message not found', 404)
   }
 }

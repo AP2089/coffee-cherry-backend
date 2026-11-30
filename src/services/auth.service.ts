@@ -1,6 +1,7 @@
-import { User, verifyPassword } from '../models/User'
+import { prisma } from '../config/prisma'
 import { AppError } from '../middleware/errorHandler'
 import { signAuthToken } from '../utils/jwt'
+import { verifyPassword } from '../utils/password'
 import type { UserRole } from '../types'
 
 export interface AuthUserDTO {
@@ -18,23 +19,25 @@ export async function login(
     throw new AppError('Username and password are required', 400)
   }
 
-  const user = await User.findOne({ username: normalizedUsername }).select('+passwordHash').exec()
+  const user = await prisma.user.findUnique({
+    where: { username: normalizedUsername },
+  })
 
   if (!user || !verifyPassword(password, user.passwordHash)) {
     throw new AppError('Invalid credentials', 401)
   }
 
   const token = signAuthToken({
-    sub: user._id.toString(),
+    sub: user.id,
     username: user.username,
-    role: user.role,
+    role: user.role as UserRole,
   })
 
   return {
     token,
     user: {
       username: user.username,
-      role: user.role,
+      role: user.role as UserRole,
     },
   }
 }
