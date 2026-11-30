@@ -30,7 +30,6 @@ export function resolveCorsOrigin():
       return
     }
 
-    // false — корректный отказ CORS без 500 на preflight
     callback(null, false)
   }
 }

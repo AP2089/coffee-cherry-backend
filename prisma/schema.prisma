@@ -1,0 +1,113 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  admin
+  manager
+  guest
+}
+
+enum OrderStatus {
+  pending
+  confirmed
+  shipped
+  delivered
+  cancelled
+}
+
+enum ContactStatus {
+  new
+  read
+  archived
+}
+
+enum ConversationStatus {
+  open
+  closed
+}
+
+enum ChatSender {
+  user
+  agent
+}
+
+model User {
+  id           String   @id @default(cuid())
+  username     String   @unique
+  passwordHash String
+  role         UserRole
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+}
+
+model Coffee {
+  id           String   @id @default(cuid())
+  name         String
+  slug         String   @unique
+  country      String
+  region       String
+  variety      String
+  process      String
+  altitude     String
+  description  String
+  story        String
+  flavorNotes  String[]
+  price        Float
+  weights      Int[]
+  image        String   @default("")
+  gallery      String[]
+  stock        Int      @default(0)
+  translations Json?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+}
+
+model Order {
+  id         String      @id @default(cuid())
+  items      Json
+  customer   Json
+  totalPrice Float
+  status     OrderStatus @default(pending)
+  createdAt  DateTime    @default(now())
+  updatedAt  DateTime    @updatedAt
+}
+
+model ContactMessage {
+  id        String        @id @default(cuid())
+  name      String
+  email     String
+  message   String
+  status    ContactStatus @default(new)
+  createdAt DateTime      @default(now())
+  updatedAt DateTime      @updatedAt
+
+  @@map("contacts")
+  @@index([createdAt(sort: Desc)])
+}
+
+model Conversation {
+  id         String             @id @default(cuid())
+  sessionId  String             @unique
+  guestName  String             @default("")
+  guestEmail String             @default("")
+  status     ConversationStatus @default(open)
+  createdAt  DateTime           @default(now())
+  updatedAt  DateTime           @updatedAt
+}
+
+model ChatMessage {
+  id        String     @id @default(cuid())
+  sessionId String
+  sender    ChatSender
+  text      String
+  createdAt DateTime   @default(now())
+
+  @@index([sessionId])
+  @@index([sessionId, createdAt])
+}

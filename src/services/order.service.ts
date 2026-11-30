@@ -1,7 +1,18 @@
-import { Order } from '../models/Order'
+import type { Order, OrderStatus as PrismaOrderStatus } from '@prisma/client'
+import { type Prisma } from '@prisma/client'
+import { prisma } from '../config/prisma'
 import { AppError } from '../middleware/errorHandler'
-import { getCoffeeBySlug, decreaseStock } from './coffee.service'
-import type { CoffeeWeight, CreateOrderPayload, IOrder } from '../types'
+import { decreaseStock, getCoffeeBySlug } from './coffee.service'
+import type {
+  CoffeeWeight,
+  CreateOrderPayload,
+  ICustomer,
+  IOrder,
+  IOrderItem,
+  OrderStatus,
+  PaginatedList,
+  UpdateOrderPayload,
+} from '../types'
 
 export type OrderDTO = IOrder & { _id: string }
 
@@ -11,20 +22,27 @@ const WEIGHT_MULTIPLIER: Record<CoffeeWeight, number> = {
   1000: 3.6,
 }
 
+const PAGE_SIZE_DEFAULT = 20
+const PAGE_SIZE_MAX = 100
+
+function clampPageSize(limit?: number): number {
+  const value = limit ?? PAGE_SIZE_DEFAULT
+  return Math.min(Math.max(value, 1), PAGE_SIZE_MAX)
+}
+
 function calcItemPrice(basePrice: number, weight: CoffeeWeight): number {
   return Math.round(basePrice * WEIGHT_MULTIPLIER[weight])
 }
 
-function toOrderDTO(doc: unknown): OrderDTO {
-  const raw = doc as IOrder & { _id: unknown }
+function toOrderDTO(order: Order): OrderDTO {
   return {
-    _id: String(raw._id),
-    items: raw.items,
-    customer: raw.customer,
-    totalPrice: raw.totalPrice,
-    status: raw.status,
-    createdAt: raw.createdAt,
-    updatedAt: raw.updatedAt,
+    _id: order.id,
+    items: order.items as unknown as IOrderItem[],
+    customer: order.customer as unknown as ICustomer,
+    totalPrice: order.totalPrice,
+    status: order.status as OrderStatus,
+    createdAt: order.createdAt,
+    updatedAt: order.updatedAt,
   }
 }
 
@@ -37,7 +55,7 @@ export async function createOrder(payload: CreateOrderPayload): Promise<OrderDTO
     throw new AppError('Customer data is required', 400)
   }
 
-  const orderItems = []
+  const orderItems: IOrderItem[] = []
 
   for (const item of payload.items) {
     if (!item.slug || !item.weight || !item.quantity || item.quantity < 1) {
@@ -70,29 +88,75 @@ export async function createOrder(payload: CreateOrderPayload): Promise<OrderDTO
     await decreaseStock(item.coffeeId, item.quantity)
   }
 
-  const order = await Order.create({
-    items: orderItems,
-    customer: {
-      name: payload.customer.name.trim(),
-      phone: payload.customer.phone.trim(),
-      email: payload.customer.email.trim().toLowerCase(),
-      city: payload.customer.city.trim(),
-      address: payload.customer.address.trim(),
-      comment: payload.customer.comment?.trim() || '',
+  const order = await prisma.order.create({
+    data: {
+      items: orderItems as unknown as Prisma.InputJsonValue,
+      customer: {
+        name: payload.customer.name.trim(),
+        phone: payload.customer.phone.trim(),
+        email: payload.customer.email.trim().toLowerCase(),
+        city: payload.customer.city.trim(),
+        address: payload.customer.address.trim(),
+        comment: payload.customer.comment?.trim() || '',
+      },
+      totalPrice,
+      status: 'pending',
     },
-    totalPrice,
-    status: 'pending',
   })
 
-  return toOrderDTO(order.toObject())
+  return toOrderDTO(order)
 }
 
 export async function getOrderById(id: string): Promise<OrderDTO> {
-  const order = await Order.findById(id).lean().exec()
+  const order = await prisma.order.findUnique({ where: { id } })
 
   if (!order) {
     throw new AppError('Order not found', 404)
   }
 
   return toOrderDTO(order)
+}
+
+export async function listOrders(options?: {
+  limit?: number
+  offset?: number
+  status?: OrderStatus
+}): Promise<PaginatedList<OrderDTO>> {
+  const limit = clampPageSize(options?.limit)
+  const offset = Math.max(options?.offset ?? 0, 0)
+  const where = options?.status ? { status: options.status as PrismaOrderStatus } : {}
+
+  const [items, total] = await Promise.all([
+    prisma.order.findMany({
+      where,
+      orderBy: { createdAt: 'desc' },
+      skip: offset,
+      take: limit,
+    }),
+    prisma.order.count({ where }),
+  ])
+
+  return {
+    items: items.map((item) => toOrderDTO(item)),
+    total,
+    hasMore: offset + items.length < total,
+  }
+}
+
+export async function updateOrder(id: string, payload: UpdateOrderPayload): Promise<OrderDTO> {
+  const allowed: OrderStatus[] = ['pending', 'confirmed', 'shipped', 'delivered', 'cancelled']
+
+  if (payload.status && !allowed.includes(payload.status)) {
+    throw new AppError('Invalid order status', 400)
+  }
+
+  try {
+    const order = await prisma.order.update({
+      where: { id },
+      data: { status: payload.status as PrismaOrderStatus },
+    })
+    return toOrderDTO(order)
+  } catch {
+    throw new AppError('Order not found', 404)
+  }
 }
