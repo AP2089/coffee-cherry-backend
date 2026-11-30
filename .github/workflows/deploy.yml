@@ -46,4 +46,5 @@ jobs:
 
             cd /opt/coffee-cherry
 
-            docker compose up -d --build backend
+            docker compose up -d postgres
+            docker compose up -d --build --remove-orphans backend
