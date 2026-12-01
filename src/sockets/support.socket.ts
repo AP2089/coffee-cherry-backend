@@ -20,7 +20,7 @@ function resolveAgentAuth(token?: string): { username: string; role: UserRole } 
   if (!token) return null
 
   if (env.supportAgentToken && token === env.supportAgentToken) {
-    return { username: 'agent', role: UserRole.Manager }
+    return { username: 'agent', role: UserRole.Admin }
   }
 
   try {
