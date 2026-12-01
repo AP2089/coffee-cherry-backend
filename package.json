@@ -11,8 +11,6 @@
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate deploy",
     "prisma:migrate:dev": "prisma migrate dev",
-    "seed": "node dist/seed/seed.js",
-    "seed:dev": "tsx src/seed/seed.ts",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "format": "prettier --write .",
@@ -60,9 +58,6 @@
     "typescript": "^5.7.3",
     "typescript-eslint": "^8.21.0",
     "vitest": "^3.0.5"
-  },
-  "prisma": {
-    "seed": "node dist/seed/seed.js"
   },
   "engines": {
     "node": ">=20"
